@@ -1,0 +1,103 @@
+1. Microprocessor Architecture: From Simple Pipelines to Chip Multiprocessors — Jean-Loup Baer
+
+2. Modern Processor Design: Fundamentals of Superscalar Processors — John Paul Shen & Mikko Lipasti
+
+3. Computer Architecture: A Quantitative Approach — Hennessy & Patterson
+
+4. Processor Microarchitecture: An Implementation Perspective — Antonio González et al.
+
+5. Parallel Computer Organization and Design — Michel Dubois, Murali Annavaram & Per Stenström
+
+
+Computer Organization and Design
+
+Parallel Computer Architecture: A Hardware/Software Approach
+
+Modern Processor Design: Fundamentals of Superscalar Processors
+
+Computer Systems: A Programmer's Perspective
+
+Multicore and GPU Programming: An Integrated Approach
+
+Multicore Software Development Techniques
+
+The Art of Multiprocessor Programming by Maurice Herlihy and Nir Shavit.
+
+
+2. XNU is actually quite interesting for multicore scheduling
+In fact, Apple's XNU source contains a particularly interesting implementation: Clutch and Edge scheduling.
+
+The source documentation explains:
+- Clutch: Hierarchical scheduling of threads within a CPU cluster.
+- Edge: Scheduling across clusters with different performance characteristics.
+- Spill: Move work from an overloaded performance cluster to an efficiency cluster.
+- Steal: An efficiency core can take work from the performance cluster.
+- Rebalance: Move work back when a performance core becomes available.
+This is directly relevant to Apple Silicon's heterogeneous CPU design.
+
+
+MIPS
+https://erikarn.github.io/mips/notes?utm_source=chatgpt.com
+
+I think writing a small out-of-order CPU simulator would be particularly rewarding. You could implement a reorder buffer, physical register file, reservation stations and a load/store queue, then feed it MIPS instructions and observe how instructions execute.
+
+
+The R10000 is a four-way superscalar RISC processor core with branch prediction and
+out-of-order execution. The chip supports writeback caches for L1 instructions and L1 data, as
+well as a private interface to an (off-chip) unified L2 cache.
+
+```txt
+    4-way superscalar => 4 instructions can be processed at the same time
+    off-chip: L2 is out of the CPU area, likely an SRAM chip
+    private: L2 is only for the core, not other core
+    unified: storing both data and instructions
+```
+The chip’s main system interface bus supports cache coherence for up to four processors, as
+depicted in Figure 3.7 (adapted from Figure 1 in Yeager [21]). To construct an R10000-based
+system with more processors, such as the SGI Origin 2000 (discussed at length in Section 8.8.1),
+architects implemented a directory coherence protocol that connects R10000 processors via the
+system interface bus and a specialized Hub chip. In both cases, the R10000 processor core sees
+a coherent memory system that happens to be partially on-chip and partially off-chip.
+During execution, an R10000 core issues (speculative) loads and stores in program order
+into an address queue. A load obtains a (speculative) value from the last store before it to the same
+address or, if none, the data cache. Loads and stores commit in program order and then remove
+their address queue entries. To commit a store, the L1 cache must hold the block in state M and
+the store’s value must be written atomically with the commit.
+Importantly, the eviction of a cache block—due to a coherence invalidation or to make
+room for another block—that contains a load’s address in the address queue squashes the load
+and all subsequent instructions, which then re-execute. Thus, when a load finally commits, the
+loaded block was continuously in the cache between when it executed and when it commits, so
+it must get the same value as if it executed at commit. Because stores actually write to the cache
+at commit, the R10000 logically presents loads and stores in program order to the coherent
+memory system, thereby implementing SC, as discussed earlier
+
+```txt
+R10000 cores -> coherent memory system -> partially on-chip/partially off-chip ->
+speculative loads/stores in program order -> address queue -> track memory ops
+speculative load -> value of last store -> none -> data cache -> store-to-load forwarding
+load/store commits -> program order -> remove address queue entries
+commit store -> L1 cache -> block in state M -> atomic write -> exclusive access
+eviction -> coherence invalidation/free space -> squash speculative loads -> re-execute
+load -> commit -> block -> continously in cache -> same value
+commit -> write to cache -> loads/stores -> program order -> coherent memory system -> SC
+
+* address queue is local to 1 core and store-to-load forwarding is for 1 core only
+* if an address is written by another core, the coherent system will send an invalidation
+```
+
+```txt
+- example
+I1: STORE [Y], 1
+I2: LOAD  r1, [X]
+
+I1 is pending, I2 is speculatively completed first.
+I2 is tracked
+- some core write to X, I2 is invalidated in address queue
+-> mark a soft exception on I2
+
+I1 completes and commit
+entry for I1 graduate from address queue -> no exception
+entry for I2 graduates from address queue -> soft exception -> re-evaluate
+
+I1 succeeds, I2 re-executed
+```
